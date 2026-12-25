@@ -5,7 +5,6 @@ __pycache__/
 
 # Models
 model/
-*.onnx
 
 # Build output
 build/
@@ -15,4 +14,4 @@ dist/
 desktop.ini
 
 # zcode
-.zcode/
+.zcode/.zcode/
