@@ -13,3 +13,6 @@ dist/
 
 # OS files
 desktop.ini
+
+# zcode
+.zcode/
