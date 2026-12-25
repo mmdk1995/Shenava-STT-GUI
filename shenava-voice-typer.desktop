@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shenava Voice Typer
+Comment=Fully offline Persian voice-to-text
+Path=/home/mohammad/Desktop/29. shenava-voice-typer
+Exec=/home/mohammad/.local/bin/uv run main.py
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+StartupWMClass=shenava-voice-typer

@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Models
+model/
+*.onnx
+
+# Build output
+build/
+dist/
+
+# OS files
+desktop.ini

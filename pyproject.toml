@@ -1,0 +1,15 @@
+[project]
+name = "shenava-voice-typer"
+version = "2.1.0"
+description = "Fully offline Persian voice-to-text desktop tool"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pyqt6; sys_platform != 'linux'",
+    "sherpa-onnx",
+    "sounddevice",
+]
+
+[tool.uv]
+package = false
