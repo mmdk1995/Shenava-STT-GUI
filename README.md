@@ -68,10 +68,16 @@ PyQt6/Qt is used instead; on Windows the pip wheel is installed normally.
 
 ## 2. Get the model files
 
-This app needs the **sherpa-onnx export** of Shenava Koochik v1.0 (not the
-FP32 NeMo source checkpoint). From a Hugging Face deployment repository
-such as `Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx`, download the bundle and place these two files
-directly inside a folder named `model`, next to `main.py`:
+On first start, if the model is missing, the app offers to download it from
+[Hugging Face](https://huggingface.co/PersianML/Shenava-Koochik-v1.0-sherpa-onnx)
+(about 460 MB, Apache-2.0). This is the only time it needs a network
+connection.
+
+To install it by hand (for example on an offline machine), download
+`model.onnx` and `tokens.txt` and place them in the `model` folder:
+
+- **Running from source:** `model/`, next to `main.py`.
+- **`.deb` or AppImage:** `~/.local/share/shenava-voice-typer/model/`.
 
 ```
 shenava-voice-typer/

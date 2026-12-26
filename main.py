@@ -74,6 +74,8 @@ import sys
 import time
 import queue
 import shlex
+import ssl
+import urllib.request
 import shutil
 import ctypes
 from ctypes import wintypes
@@ -99,14 +101,15 @@ except ImportError as exc:
 try:
     from PyQt6.QtCore import (
         Qt, QThread, pyqtSignal, pyqtSlot, QMetaObject, Q_ARG, QTimer, QProcess,
-        QSize,
+        QSize, QUrl,
     )
-    from PyQt6.QtGui import QIcon, QAction, QPixmap, QPainter, QColor
+    from PyQt6.QtGui import QIcon, QAction, QPixmap, QPainter, QColor, QDesktopServices
     from PyQt6.QtWidgets import (
         QApplication, QMainWindow, QWidget, QLabel, QVBoxLayout,
         QFormLayout, QComboBox, QDoubleSpinBox,
         QSpinBox, QCheckBox, QTextEdit, QSystemTrayIcon, QMenu, QMessageBox,
         QToolButton, QToolBar, QStatusBar,
+        QProgressDialog,
     )
 except ImportError as exc:
     sys.exit(
@@ -125,8 +128,15 @@ DATA_DIR = os.path.join(
     "shenava-voice-typer",
 )
 MODEL_DIR = os.path.join(SCRIPT_DIR, "model")
-if not os.path.isdir(MODEL_DIR) and not IS_WINDOWS:
+# Use the per-user folder when the app folder is read-only (.deb, AppImage).
+if not IS_WINDOWS and (getattr(sys, "frozen", False) or (
+        not os.path.isdir(MODEL_DIR) and not os.access(SCRIPT_DIR, os.W_OK))):
     MODEL_DIR = os.path.join(DATA_DIR, "model")
+
+MODEL_REPO = "PersianML/Shenava-Koochik-v1.0-sherpa-onnx"
+# Pinned, so a later change in the repository cannot break installed apps.
+MODEL_REVISION = "103ab95b7a3918031537d0b26f2cfa45a21831d5"
+MODEL_PAGE = f"https://huggingface.co/{MODEL_REPO}/tree/main"
 
 # The AppImage's bundled libraries must not leak into ydotool/xdotool.
 if getattr(sys, "frozen", False):
@@ -378,7 +388,7 @@ def _ydotool_socket_path():
     return "/tmp/.ydotool_socket"
 
 
-def check_dependencies():
+def check_dependencies(include_model=True):
     """Check everything the app needs to run.
 
     Returns a list of (severity, message) pairs, where severity is
@@ -423,7 +433,7 @@ def check_dependencies():
 
     # Model files.
     model_path, tokens_path = ASREngine(MODEL_DIR).find_files()
-    if not model_path or not tokens_path:
+    if include_model and (not model_path or not tokens_path):
         missing = []
         if not model_path:
             missing.append("model.onnx")
@@ -480,6 +490,62 @@ def check_dependencies():
                 "(see README).",
             ))
     return problems
+
+
+# --------------------------------------------------------------------------
+# First-run model download
+# --------------------------------------------------------------------------
+class ModelDownloader(QThread):
+    progress = pyqtSignal(int, int)  # bytes done, bytes total (of one file)
+    file_started = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, names, target_dir, parent=None):
+        super().__init__(parent)
+        self.names = names
+        self.target_dir = target_dir
+        self.cancelled = False
+
+    def run(self):
+        part = None
+        try:
+            context = ssl.create_default_context()
+            try:  # bundled in the AppImage, where system paths may differ
+                import certifi
+                context.load_verify_locations(certifi.where())
+            except ImportError:
+                pass
+            os.makedirs(self.target_dir, exist_ok=True)
+            for name in self.names:
+                self.file_started.emit(name)
+                url = (f"https://huggingface.co/{MODEL_REPO}/resolve/"
+                       f"{MODEL_REVISION}/{name}")
+                target = os.path.join(self.target_dir, name)
+                part = target + ".part"  # never leave a half file in place
+                with urllib.request.urlopen(url, timeout=30, context=context) as response:
+                    total = int(response.headers.get("Content-Length") or 0)
+                    if total > shutil.disk_usage(self.target_dir).free:
+                        raise OSError("Not enough free disk space.")
+                    done = 0
+                    with open(part, "wb") as out:
+                        while not self.cancelled:
+                            block = response.read(256 * 1024)
+                            if not block:
+                                break
+                            out.write(block)
+                            done += len(block)
+                            self.progress.emit(done, total)
+                if self.cancelled:
+                    break
+                if total and done != total:
+                    raise OSError("The connection closed before the file was complete.")
+                os.replace(part, target)
+        except Exception as exc:
+            if not self.cancelled:
+                self.failed.emit(str(exc))
+        finally:
+            if part and os.path.exists(part):
+                os.remove(part)
 
 
 # --------------------------------------------------------------------------
@@ -732,6 +798,7 @@ class MainWindow(QMainWindow):
         self.listener = None
         self.executor = ThreadPoolExecutor(max_workers=1)
         self._saved_clipboard = None
+        self._downloader = None
 
         # Linux paste state: pastes run through the Qt event loop so the
         # clipboard stays served while the target app reads it.
@@ -749,9 +816,12 @@ class MainWindow(QMainWindow):
 
     def _run_startup_checks(self):
         """Report missing packages, audio backend, model files, or helper tools."""
-        problems = check_dependencies()
+        problems = check_dependencies(include_model=False)
         if not problems:
-            print("Startup dependency check: all OK")
+            if self._model_missing():
+                self._offer_model_download()
+            else:
+                print("Startup dependency check: all OK")
             return
 
         errors = [msg for severity, msg in problems if severity == "error"]
@@ -773,6 +843,91 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Dependency check", report)
         else:
             QMessageBox.warning(self, "Dependency check", report)
+        if self._model_missing():
+            self._offer_model_download()
+
+    # ---- Model download ----
+    def _model_missing(self):
+        model_path, tokens_path = self.engine.find_files()
+        missing = []
+        if not model_path:
+            missing.append("model.onnx")
+        if not tokens_path:
+            missing.append("tokens.txt")
+        return missing
+
+    def _offer_model_download(self):
+        if self._downloader is not None:
+            return
+        missing = self._model_missing()
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Speech model needed")
+        box.setText(f"Missing model file(s): {', '.join(missing)}")
+        box.setInformativeText(
+            "Download from Hugging Face now (about 460 MB), or put the files "
+            f"here yourself:\n\n{MODEL_DIR}\n\n"
+            f"Files: model.onnx and tokens.txt\nFrom: {MODEL_PAGE}"
+        )
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        folder = box.addButton("Open Folder", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Not Now", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is download:
+            self._start_model_download(missing)
+        elif box.clickedButton() is folder:
+            try:
+                os.makedirs(MODEL_DIR, exist_ok=True)
+            except OSError as exc:
+                QMessageBox.critical(self, "Cannot create folder", str(exc))
+                return
+            QDesktopServices.openUrl(QUrl.fromLocalFile(MODEL_DIR))
+
+    def _start_model_download(self, names):
+        dialog = QProgressDialog("Connecting…", "Cancel", 0, 1000, self)
+        dialog.setWindowTitle("Downloading model")
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+
+        worker = ModelDownloader(names, MODEL_DIR, self)
+        self._downloader = worker
+        self.load_action.setEnabled(False)
+        current = {"name": ""}
+        errors = []
+
+        def on_progress(done, total):
+            if worker.cancelled:
+                return
+            dialog.setLabelText(
+                f"{current['name']}: {done / 1e6:.1f} of {total / 1e6:.1f} MB")
+            dialog.setValue(int(done * 1000 / total) if total else 0)
+
+        def on_cancel():
+            worker.cancelled = True
+
+        def on_finished():
+            self._downloader = None
+            # Closing emits "canceled", which must not count as the user cancelling.
+            dialog.canceled.disconnect(on_cancel)
+            dialog.close()
+            self.load_action.setEnabled(True)
+            if errors:
+                QMessageBox.critical(
+                    self, "Download failed",
+                    f"{errors[0]}\n\nClick Load Model to try again.")
+            elif not worker.cancelled and not self._model_missing():
+                QMessageBox.information(
+                    self, "Model ready", "Download finished. Click Load Model.")
+
+        worker.file_started.connect(lambda name: current.update(name=name))
+        worker.progress.connect(on_progress)
+        worker.failed.connect(errors.append)
+        worker.finished.connect(on_finished)
+        dialog.canceled.connect(on_cancel)
+        dialog.show()
+        worker.start()
 
     # ---- Icons ----
     def _themed_icon(self, *names):
@@ -957,6 +1112,10 @@ class MainWindow(QMainWindow):
             self.load_action.setText("Load Model")
             self._set_action_icon(self.load_action, "document-open")
             self.listen_action.setEnabled(False)
+            return
+
+        if self._model_missing():
+            self._offer_model_download()
             return
 
         self.load_action.setEnabled(False)
@@ -1189,6 +1348,9 @@ class MainWindow(QMainWindow):
         )
 
     def on_quit(self):
+        if self._downloader is not None:
+            self._downloader.cancelled = True
+            self._downloader.wait(35000)
         if self.listener is not None:
             self.listener.stop()
             self.listener.wait(1500)
