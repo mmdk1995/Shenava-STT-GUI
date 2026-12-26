@@ -135,24 +135,24 @@ This requires the system PyQt6 (`python3-pyqt6`) and a venv created with
 `--system-site-packages` as shown above; if Qt falls back to Fusion the
 startup check warns you.
 
-To give the window the proper app icon/identity in the taskbar and app
-menu, install the provided desktop entry (edit `Path=` and `Exec=` if the
-project moves):
+The `.deb` package adds its own launcher entry. If you run from source and
+want a launcher entry too, run this inside the project folder:
 
 ```
-cp shenava-voice-typer.desktop ~/.local/share/applications/
+cat > ~/.local/share/applications/shenava-voice-typer-dev.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Shenava Voice Typer (source)
+Path=$PWD
+Exec=$(command -v uv) run main.py
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+EOF
 ```
 
-## Troubleshooting
-
-- **Words are cut off or missing:** raise the microphone input level in your
-  system's audio settings and check that the right microphone is selected.
-- **Sentences are split too early (or typed too late):** increase (or
-  decrease) **Pause length to type**.
-- **`silero_vad.onnx not found` in the terminal:** the file is not next to
-  `main.py`.
-- **Slow transcription:** the terminal prints each clip's length and decoding
-  time (`Audio …s, decoded in …s`). See Performance below.
+Run it again if you move or rename the folder. To remove the entry, delete
+that file.
 
 ## Performance
 
