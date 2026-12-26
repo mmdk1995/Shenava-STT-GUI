@@ -77,6 +77,7 @@ import shlex
 import ssl
 import urllib.request
 import shutil
+import tempfile
 import ctypes
 from ctypes import wintypes
 
@@ -1334,8 +1335,55 @@ class MainWindow(QMainWindow):
 
     # ---- Misc ----
     def on_stay_on_top(self, checked):
+        if self._uses_kwin_wayland():
+            # Wayland ignores Qt's flag, so ask KWin directly.
+            self._set_kwin_keep_above(checked)
+            return
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, checked)
         self.show()
+
+    def _uses_kwin_wayland(self):
+        return (not IS_WINDOWS
+                and QApplication.platformName().startswith("wayland")
+                and "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper())
+
+    def _set_kwin_keep_above(self, above):
+        """Run a tiny KWin script that sets "keep above" on this app's windows."""
+        from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
+
+        script = (
+            "const list = workspace.windowList ? workspace.windowList()"
+            " : workspace.clientList();\n"
+            f"for (const w of list) {{ if (w.pid === {os.getpid()}) "
+            f"w.keepAbove = {'true' if above else 'false'}; }}\n"
+        )
+        with tempfile.NamedTemporaryFile(
+                "w", prefix="shenava-", suffix=".js", delete=False) as fh:
+            fh.write(script)
+        name = os.path.basename(fh.name)
+        kwin = QDBusInterface(
+            "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+            QDBusConnection.sessionBus(),
+        )
+        replies = [kwin.call("loadScript", fh.name, name), kwin.call("start")]
+        for reply in replies:
+            if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+                print(f"Stay on top failed: {reply.errorMessage()}", flush=True)
+                self.status_label.setText("Stay on top failed (see terminal)")
+                break
+
+        def cleanup():
+            kwin.call("unloadScript", name)
+            os.remove(fh.name)
+
+        QTimer.singleShot(1000, cleanup)  # the script runs asynchronously
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # KWin forgets "keep above" when the window is hidden to the tray.
+        chk = getattr(self, "stay_on_top_chk", None)
+        if chk is not None and chk.isChecked() and self._uses_kwin_wayland():
+            QTimer.singleShot(300, lambda: self._set_kwin_keep_above(True))
 
     def closeEvent(self, event):
         event.ignore()
