@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shenava Voice Typer
+Comment=Fully offline Persian voice-to-text
+Exec=shenava-voice-typer
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+StartupWMClass=shenava-voice-typer

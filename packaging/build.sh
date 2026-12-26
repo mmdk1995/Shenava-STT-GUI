@@ -15,18 +15,6 @@ mkdir -p build dist
 curl -fsSL -o build/silero_vad.onnx \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 
-desktop_file() {
-  cat <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Shenava Voice Typer
-Comment=Offline Persian voice typing
-Exec=$NAME
-Icon=$NAME
-Categories=Utility;Accessibility;
-Terminal=false
-DESKTOP
-}
 
 # A 256x256 PNG icon (appimagetool does not accept the SVG we used before).
 python3 - "build/$NAME.png" <<'PY'
@@ -64,7 +52,7 @@ cat > "$ROOT/usr/bin/$NAME" <<LAUNCH
 PYTHONPATH=/opt/$NAME/lib exec /usr/bin/python$DEB_PYTHON /opt/$NAME/main.py "\$@"
 LAUNCH
 chmod 755 "$ROOT/usr/bin/$NAME"
-desktop_file > "$ROOT/usr/share/applications/$NAME.desktop"
+cp $NAME.desktop "$ROOT/usr/share/applications/"
 cp build/$NAME.png "$ROOT/usr/share/icons/hicolor/256x256/apps/"
 
 cat > "$ROOT/DEBIAN/control" <<CONTROL
@@ -94,7 +82,8 @@ build/venv/bin/pyinstaller --noconfirm --onedir --name "$NAME" \
 mkdir -p "$APPDIR/usr"
 cp -a "build/pyi/$NAME" "$APPDIR/usr/app"
 ln -s "usr/app/$NAME" "$APPDIR/AppRun"
-desktop_file > "$APPDIR/$NAME.desktop"
+# The AppImage needs its own icon file, not a theme icon.
+sed "s/^Icon=.*/Icon=$NAME/" $NAME.desktop > "$APPDIR/$NAME.desktop"
 cp build/$NAME.png "$APPDIR/"
 
 curl -fsSL -o build/appimagetool \
